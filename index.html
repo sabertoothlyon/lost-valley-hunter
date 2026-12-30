@@ -16,6 +16,7 @@ canvas{display:block}.panel{position:fixed;background:#14231bd9;border:1px solid
 #toast{left:50%;bottom:calc(124px + env(safe-area-inset-bottom));transform:translateX(-50%);white-space:nowrap;pointer-events:none}
 button{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));width:68px;height:68px;border-radius:50%;border:2px solid #d8a94e;background:#14231bcc;color:#fff8e6;font:800 12px inherit;z-index:6}
 button:active{background:#8a4b1f;scale:.93}#fire{right:12px;width:84px;height:84px}#knife{right:108px}#jump{right:108px;bottom:calc(96px + env(safe-area-inset-bottom));width:56px;height:56px}
+#camBtn{left:18px;bottom:calc(132px + env(safe-area-inset-bottom));width:56px;height:56px}
 #joy{position:fixed;left:18px;bottom:calc(16px + env(safe-area-inset-bottom));width:104px;height:104px;border-radius:50%;border:2px solid #d8a94e88;background:#14231b55;z-index:6}
 #stick{position:absolute;left:32px;top:32px;width:40px;height:40px;border-radius:50%;background:#fff8e6cc}
 [hidden]{display:none!important}
@@ -27,7 +28,7 @@ button:active{background:#8a4b1f;scale:.93}#fire{right:12px;width:84px;height:84
 <canvas id="map" width="184" height="264"></canvas><div id="cmp">N</div><div id="cross">+</div>
 <div id="msg" class="panel">Loading…</div><div id="toast" class="panel" hidden></div>
 <div id="joy"><div id="stick"></div></div>
-<button id="jump">Jump</button><button id="knife">🗡 Knife</button><button id="fire">🏹 Draw</button>
+<button id="camBtn">📷 View</button><button id="jump">Jump</button><button id="knife">🗡 Knife</button><button id="fire">🏹 Draw</button>
 <script type="module">
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -134,6 +135,35 @@ const bow=new THREE.Group();
  const shaft=new THREE.Mesh(new THREE.CylinderGeometry(.008,.008,.72,6).rotateX(Math.PI/2),mat('#c9a86a'));
  shaft.position.set(-.1,0,-.18);shaft.name='shaft';bow.add(shaft);
  bow.scale.setScalar(.72);bow.position.set(.3,-.3,-.8);bow.rotation.y=.12;cam.add(bow);scene.add(cam)}
+// Jungle Explorer hero (rigged-models library, CC0) — third-person body, bow in hand
+let camMode=new URLSearchParams(location.search).has('fps')?'fps':'third';
+const hero=new THREE.Group();scene.add(hero);
+let heroMixer=null,heroActions={},heroClip='',heroModel=null,heroBones={};
+{const heroBow=new THREE.Group();
+ const arc=new THREE.Mesh(new THREE.TorusGeometry(.55,.022,8,28,Math.PI*1.15),mat('#6b4423'));
+ arc.rotation.z=Math.PI*.93;heroBow.add(arc);
+ const sg=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-.15,.52,0),new THREE.Vector3(-.15,-.52,0)]);
+ heroBow.add(new THREE.Line(sg,new THREE.LineBasicMaterial({color:0xf5ead0})));
+ const shaft=new THREE.Mesh(new THREE.CylinderGeometry(.01,.01,.9,6).rotateX(Math.PI/2),mat('#c9a86a'));
+ shaft.position.set(-.12,0,-.2);shaft.name='heroShaft';heroBow.add(shaft);
+ heroBow.name='heroBow';heroBow.rotation.set(0,Math.PI/2,Math.PI/2);
+ new GLTFLoader().loadAsync('assets/models/jungle-explorer.glb').then(g=>{
+  heroModel=g.scene;heroModel.scale.setScalar(2);hero.add(heroModel);
+  heroModel.traverse(o=>{if(o.isBone)heroBones[o.name]=o;if(o.isMesh)o.frustumCulled=false});
+  const hand=heroBones.LeftHand;
+  if(hand){hero.updateMatrixWorld(true);const ws=new THREE.Vector3();hand.getWorldScale(ws);
+   heroBow.scale.setScalar(1.15/Math.max(ws.x,.0001));hand.add(heroBow)}
+  heroMixer=new THREE.AnimationMixer(heroModel);
+  for(const c of g.animations)heroActions[c.name]=heroMixer.clipAction(c);
+  if(heroActions.walk){heroActions.walk.play();heroClip='walk'}
+ }).catch(()=>{});
+}
+function setCamMode(m){camMode=m;bow.visible=m=='fps';hero.visible=m=='third';
+ $('cross').style.opacity=m=='fps'?1:.55;toast(m=='third'?'📷 Third person — Jungle Explorer':'📷 First person')}
+$('camBtn').addEventListener('pointerdown',e=>{e.preventDefault();setCamMode(camMode=='third'?'fps':'third')});
+addEventListener('keydown',e=>{if(e.code=='KeyV')setCamMode(camMode=='third'?'fps':'third')});
+bow.visible=camMode=='fps';hero.visible=camMode=='third';
+
 const arrows=[];
 function shoot(power){if(P.arrows<=0){toast('No arrows — find a feather cache');return}P.arrows--;
  const dir=new THREE.Vector3(-Math.sin(P.yaw)*Math.cos(P.pitch),Math.sin(P.pitch),-Math.cos(P.yaw)*Math.cos(P.pitch));
@@ -203,7 +233,7 @@ let toastT=0;function toast(t){$('toast').textContent=t;$('toast').hidden=false;
 let started=new URLSearchParams(location.search).has('auto');
 function showMsg(){$('msg').innerHTML=`<h1>🏹 Lost Valley Hunter</h1>
  The portals have torn open over Kualoa. Hunt with bow and knife, collect <b>8 feathers</b>, and step through the portals to cross the valley. Beware the rex.<br>
- <small>WASD / joystick move · drag look · hold Draw, release to loose · Shift sprint · Space jump</small><br>
+ <small>You are the Jungle Explorer · WASD / joystick move · drag look · hold Draw, release to loose · Shift sprint · Space jump · V / 📷 first↔third person</small><br>
  <button id="start">Enter the valley</button>`;
  $('start').onclick=()=>{started=true;$('msg').hidden=true;toast('Collect feathers · portals teleport')}}
 if(started)$('msg').hidden=true;else showMsg();
@@ -227,8 +257,33 @@ function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.
   if(drawing)P.draw=Math.min(1,P.draw+dt*.9);
   bow.position.z=-.75+P.draw*.18;bow.rotation.z=knifeT>0?Math.sin(knifeT*18)*.7:0;
   if(knifeT>0)knifeT-=dt;
-  cam.position.set(P.x,P.y+1.7+Math.sin(t*7)*((mx||mz)?.06:0),P.z);
-  cam.rotation.order='YXZ';cam.rotation.y=P.yaw;cam.rotation.x=P.pitch;
+  const moving=!!(mx||mz);
+  hero.position.set(P.x,P.y-2,P.z);hero.rotation.y=P.yaw+Math.PI;
+  if(heroMixer){
+   const want=(moving&&sprint&&heroActions.run)?'run':'walk';
+   if(want!==heroClip&&heroActions[want]){heroActions[want].reset().fadeIn(.18).play();
+    if(heroActions[heroClip])heroActions[heroClip].fadeOut(.18);heroClip=want}
+   const act=heroActions[heroClip];
+   if(act)act.timeScale=!moving?.1:(sprint?1.15:1);
+   heroMixer.update(dt);
+   // aim pose while drawing: raise bow arm, draw string arm back
+   if(drawing||P.draw>0){const q=new THREE.Quaternion(),e=new THREE.Euler();
+    if(heroBones.LeftArm){e.set(-.15*P.draw,0,-1.35*P.draw);heroBones.LeftArm.quaternion.multiply(q.setFromEuler(e))}
+    if(heroBones.RightArm){e.set(-.75*P.draw,0,.45*P.draw);heroBones.RightArm.quaternion.multiply(q.setFromEuler(e))}
+    if(heroBones.RightForeArm){e.set(0,0,-2.1*P.draw);heroBones.RightForeArm.quaternion.multiply(q.setFromEuler(e))}
+    if(heroBones.Spine02){e.set(0,.35*P.draw,0);heroBones.Spine02.quaternion.multiply(q.setFromEuler(e))}}
+   if(knifeT>0&&heroBones.RightArm){const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.sin(knifeT*18)*.9,0,-.5));
+    heroBones.RightArm.quaternion.multiply(q)}
+  }
+  if(camMode=='third'){
+   const fx=-Math.sin(P.yaw),fz=-Math.cos(P.yaw),rx=Math.cos(P.yaw),rz=-Math.sin(P.yaw);
+   const cx=P.x-fx*10.5+rx*2.6,cz=P.z-fz*10.5+rz*2.6;
+   cam.position.set(cx,Math.max(P.y+3.4-P.pitch*5,height(cx,cz)+2.2),cz);
+   cam.lookAt(P.x+fx*20,P.y+1.1+Math.sin(P.pitch)*20,P.z+fz*20);
+  }else{
+   cam.position.set(P.x,P.y+1.7+Math.sin(t*7)*(moving?.06:0),P.z);
+   cam.rotation.order='YXZ';cam.rotation.y=P.yaw;cam.rotation.x=P.pitch;
+  }
   // portals
   for(const p of portals){p.ring.rotation.y+=dt*1.4;p.disc.rotation.y-=dt;p.cool-=dt;
    if(p.cool<=0&&Math.hypot(p.x-P.x,p.z-P.z)<10){
@@ -291,5 +346,5 @@ function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.
  }else{cam.position.set(P.x,P.y+26,P.z+70);cam.lookAt(P.x-200,P.y+30,P.z-500)}
  ren.render(scene,cam)}
 tick();
-window.__lv={P,dinos,portals,feathers};
+window.__lv={P,dinos,portals,feathers,hero,get camMode(){return camMode},setCamMode,setDraw:v=>{drawing=v;P.draw=v?1:0}};
 </script></body></html>
