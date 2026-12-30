@@ -150,22 +150,42 @@ $('knife').addEventListener('pointerdown',e=>{e.preventDefault();knifeT=.35;
 $('jump').addEventListener('pointerdown',e=>{e.preventDefault();if(P.grounded)P.vy=13});
 // dinosaurs from library
 const SPECS=[
- ['realistic-t-rex','T. rex',15,260,'apex',420,-1450],['velociraptor','Velociraptor',3.4,55,'pack',250,-1250],
- ['velociraptor','Velociraptor',3.4,55,'pack',330,-1180],['velociraptor','Velociraptor',3.4,55,'pack',180,-1320],
- ['triceratops','Triceratops',6.5,150,'graze',520,-900],['stegosaurus','Stegosaurus',7,140,'graze',700,-700],
- ['brachiosaurus','Brachiosaurus',17,220,'graze',100,-1050],['spinosaurus','Spinosaurus',11,220,'apex',620,900],
- ['pterodactyl','Pterodactyl',4.5,45,'fly',900,-300],['triceratops','Triceratops',6.5,150,'graze',380,-760],
- ['stegosaurus','Stegosaurus',7,140,'graze',560,-560]];
+ ['mint-tyrannosaurus','T. rex',15,260,'apex',420,-1450],['mint-velociraptor','Velociraptor',3.4,55,'pack',250,-1250],
+ ['mint-velociraptor','Velociraptor',3.4,55,'pack',330,-1180],['mint-velociraptor','Velociraptor',3.4,55,'pack',180,-1320],
+ ['mint-triceratops','Triceratops',6.5,150,'graze',520,-900],['mint-stegosaurus','Stegosaurus',7,140,'graze',700,-700],
+ ['mint-brachiosaurus','Brachiosaurus',17,220,'graze',100,-1050],['mint-spinosaurus','Spinosaurus',11,220,'apex',620,900],
+ ['pterodactyl','Pterodactyl',4.5,45,'fly',900,-300],['mint-triceratops','Triceratops',6.5,150,'graze',380,-760],
+ ['mint-stegosaurus','Stegosaurus',7,140,'graze',560,-560],['mint-allosaurus','Allosaurus',9,190,'apex',-150,-700],
+ ['mint-ankylosaurus','Ankylosaurus',5,180,'graze',650,-1150],['mint-parasaurolophus','Parasaurolophus',7.5,130,'graze',300,-450]];
 const dinos=[],loader=new GLTFLoader(),cache={};
+function cloneSkinned(src){
+ const clone=src.clone(true),cloneBones={};
+ clone.traverse(o=>{if(o.isBone)cloneBones[o.name]=o});
+ src.traverse(o=>{if(o.isSkinnedMesh){
+  let cm=null;clone.traverse(c=>{if(c.isSkinnedMesh&&c.name===o.name)cm=c});
+  if(cm)cm.bind(new THREE.Skeleton(o.skeleton.bones.map(b=>cloneBones[b.name]||b),o.skeleton.boneInverses),cm.matrixWorld);
+ }});
+ return clone;
+}
 function hurt(d,dmg){d.hp-=dmg;d.flash=.18;if(d.hp<=0&&!d.counted){d.counted=true;P.kills++;P.arrows+=4;
  toast(d.name+' down · +4 arrows');setTimeout(()=>scene.remove(d.grp),4000)}}
 for(const[slug,name,hgt,hp,kind,x,z]of SPECS){
  const grp=new THREE.Group();grp.position.set(x,height(x,z),z);scene.add(grp);
  const d={slug,name,hgt,hp,maxhp:hp,kind,x,z,grp,yaw:rnd()*6.3,phase:rnd()*9,flash:0,r:hgt*.55,home:[x,z],tx:x,tz:z,think:0,model:null};
  dinos.push(d);
- const place=gltf=>{if(!gltf)return;const m=gltf.scene.clone(true);const box=new THREE.Box3().setFromObject(m),size=new THREE.Vector3();box.getSize(size);
-  const sc=hgt/Math.max(size.y,.01);m.scale.setScalar(sc);box.setFromObject(m);
-  m.position.y=-box.min.y;m.rotation.y=Math.PI;grp.add(m);d.model=m};
+ const place=gltf=>{if(!gltf)return;const rig=slug.startsWith('mint-');
+  const m=rig?cloneSkinned(gltf.scene):gltf.scene.clone(true);
+  const box=new THREE.Box3();
+  if(rig){m.updateMatrixWorld(true);m.traverse(o=>{if(o.isMesh){o.geometry.computeBoundingBox();box.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld))}})}
+  else box.setFromObject(m);
+  const size=new THREE.Vector3();box.getSize(size);
+  const sc=hgt/Math.max(size.y,.01);m.scale.setScalar(sc);
+  m.position.y=-box.min.y*sc;m.rotation.y=rig?0:Math.PI;grp.add(m);d.model=m;
+  if(rig&&gltf.animations&&gltf.animations.length){
+   d.mixer=new THREE.AnimationMixer(m);d.actions={};d.clip='';
+   for(const c of gltf.animations)d.actions[c.name]=d.mixer.clipAction(c);
+   if(d.actions.Roar){d.actions.Roar.setLoop(THREE.LoopOnce);d.actions.Roar.clampWhenFinished=true}
+  }};
  if(cache[slug])cache[slug].then(place);
  else cache[slug]=loader.loadAsync('assets/models/'+slug+'.glb').then(g=>{place(g);return g}).catch(()=>null);
 }
@@ -243,9 +263,19 @@ function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.
     const nx2=d.x+Math.sin(d.yaw)*speed*dt,nz2=d.z+Math.cos(d.yaw)*speed*dt;
     if(bmAt(nx2,nz2)==1){d.x=nx2;d.z=nz2}}
    d.phase+=dt*(2+speed*.55);
-   d.grp.position.set(d.x,height(d.x,d.z)+Math.abs(Math.sin(d.phase))*(speed>8?.5:.18),d.z);
+   d.grp.position.set(d.x,height(d.x,d.z)+(d.mixer?0:Math.abs(Math.sin(d.phase))*(speed>8?.5:.18)),d.z);
    d.grp.rotation.y=d.yaw;d.grp.rotation.z=Math.sin(d.phase)*.035;
-   if(d.model){d.model.rotation.x=Math.sin(d.phase*.5)*.02;
+   if(d.mixer){
+    let want='Idle',ts=1;
+    if(dist<d.r+14&&(d.kind=='pack'||d.kind=='apex')&&d.actions.Roar)want='Roar';
+    else if(speed>8&&d.actions.Run){want='Run';ts=Math.max(.6,Math.min(1.8,speed/13))}
+    else if(speed>.5&&d.actions.Walk){want='Walk';ts=Math.max(.6,Math.min(1.8,speed/6))}
+    if(want!==d.clip){const prev=d.actions[d.clip],next=d.actions[want];
+     if(next){next.reset().fadeIn(.22).play();if(prev&&prev!==next)prev.fadeOut(.22);d.clip=want}}
+    const act=d.actions[d.clip];if(act)act.timeScale=ts;
+    d.mixer.update(dt);
+   }
+   if(d.model){if(!d.mixer)d.model.rotation.x=Math.sin(d.phase*.5)*.02;
     d.model.traverse(o=>{if(o.isMesh&&o.material.emissive)o.material.emissive.setHex(d.flash>0?0x661111:0x000000)})}
    if(d.flash>0)d.flash-=dt;
    if(dist<d.r+6&&(d.kind=='pack'||d.kind=='apex')){P.hp-=dt*(d.kind=='apex'?26:14);
