@@ -107,7 +107,7 @@ for(let i=0;i<12;i++){const[n,x,z]=stops[i%stops.length];const fx=x+(rnd()-.5)*2
  if(bmAt(fx,fz)!=1)continue;const m=new THREE.Mesh(new THREE.ConeGeometry(1.6,7,6),new THREE.MeshBasicMaterial({color:0xffe066}));
  m.position.set(fx,height(fx,fz)+4,fz);m.rotation.z=.6;scene.add(m);feathers.push({m,x:fx,z:fz,got:false})}
 // player
-const P={x:900,z:-500,y:0,yaw:2.6,pitch:-.05,vy:0,hp:100,stam:100,arrows:24,feathers:0,kills:0,draw:0,dead:false};
+const P={x:1150,z:-80,y:0,yaw:.65,pitch:-.05,vy:0,hp:100,stam:100,arrows:24,feathers:0,kills:0,draw:0,dead:false};
 P.y=height(P.x,P.z)+2;
 const keys={};addEventListener('keydown',e=>keys[e.code]=true);addEventListener('keyup',e=>keys[e.code]=false);
 let joy={x:0,y:0};
@@ -133,7 +133,7 @@ const bow=new THREE.Group();
  bow.add(new THREE.Line(strGeo,new THREE.LineBasicMaterial({color:0xf5ead0})));
  const shaft=new THREE.Mesh(new THREE.CylinderGeometry(.008,.008,.72,6).rotateX(Math.PI/2),mat('#c9a86a'));
  shaft.position.set(-.1,0,-.18);shaft.name='shaft';bow.add(shaft);
- bow.position.set(.34,-.34,-.75);bow.rotation.y=.12;cam.add(bow);scene.add(cam)}
+ bow.scale.setScalar(.72);bow.position.set(.3,-.3,-.8);bow.rotation.y=.12;cam.add(bow);scene.add(cam)}
 const arrows=[];
 function shoot(power){if(P.arrows<=0){toast('No arrows — find a feather cache');return}P.arrows--;
  const dir=new THREE.Vector3(-Math.sin(P.yaw)*Math.cos(P.pitch),Math.sin(P.pitch),-Math.cos(P.yaw)*Math.cos(P.pitch));
@@ -163,11 +163,11 @@ for(const[slug,name,hgt,hp,kind,x,z]of SPECS){
  const grp=new THREE.Group();grp.position.set(x,height(x,z),z);scene.add(grp);
  const d={slug,name,hgt,hp,maxhp:hp,kind,x,z,grp,yaw:rnd()*6.3,phase:rnd()*9,flash:0,r:hgt*.55,home:[x,z],tx:x,tz:z,think:0,model:null};
  dinos.push(d);
- const place=gltf=>{const m=gltf.scene.clone(true);const box=new THREE.Box3().setFromObject(m),size=new THREE.Vector3();box.getSize(size);
+ const place=gltf=>{if(!gltf)return;const m=gltf.scene.clone(true);const box=new THREE.Box3().setFromObject(m),size=new THREE.Vector3();box.getSize(size);
   const sc=hgt/Math.max(size.y,.01);m.scale.setScalar(sc);box.setFromObject(m);
   m.position.y=-box.min.y;m.rotation.y=Math.PI;grp.add(m);d.model=m};
  if(cache[slug])cache[slug].then(place);
- else cache[slug]=loader.loadAsync('https://sabertoothlyon.github.io/rigged-models/models/'+slug+'.glb').then(g=>{place(g);return g}).catch(()=>null);
+ else cache[slug]=loader.loadAsync('assets/models/'+slug+'.glb').then(g=>{place(g);return g}).catch(()=>null);
 }
 // minimap
 const mapC=$('map').getContext('2d');
