@@ -1,0 +1,265 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lost Valley Hunter — Kualoa</title>
+<meta name="description" content="Turok-style FPS in real Kualoa Valley: bow, knife, dinosaurs and portals on USGS lidar terrain.">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}html,body{margin:0;height:100%;overflow:hidden;background:#b7c5c2;font:14px system-ui,sans-serif;color:#fff8e6;touch-action:none;user-select:none}
+canvas{display:block}.panel{position:fixed;background:#14231bd9;border:1px solid #d8a94e88;border-radius:10px;padding:7px 10px;z-index:5;backdrop-filter:blur(3px)}
+#hud{top:calc(8px + env(safe-area-inset-top));left:8px;max-width:58vw}#hud b{font-size:16px;letter-spacing:.04em}
+.bar{height:7px;background:#0009;border-radius:4px;margin-top:4px;overflow:hidden}.bar i{display:block;height:100%}
+#hp i{background:#e5484d}#stam i{background:#7ac74f}
+#map{position:fixed;top:calc(8px + env(safe-area-inset-top));right:8px;width:92px;height:132px;border:1px solid #d8a94e;border-radius:10px;z-index:5;background:#2f86a6}
+#cmp{position:fixed;top:calc(146px + env(safe-area-inset-top));right:8px;width:92px;text-align:center;font-weight:800;text-shadow:0 2px 6px #000;z-index:5}
+#cross{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);font-size:22px;text-shadow:0 1px 4px #000;z-index:4;pointer-events:none}
+#msg{left:50%;top:42%;transform:translate(-50%,-50%);width:min(92vw,440px);text-align:center;line-height:1.5;z-index:9}
+#msg h1{margin:.1em 0;font-size:30px;letter-spacing:.06em}#msg button{position:static;width:auto;height:auto;border-radius:9px;padding:11px 20px;font-size:16px;margin-top:8px}
+#toast{left:50%;bottom:calc(124px + env(safe-area-inset-bottom));transform:translateX(-50%);white-space:nowrap;pointer-events:none}
+button{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));width:68px;height:68px;border-radius:50%;border:2px solid #d8a94e;background:#14231bcc;color:#fff8e6;font:800 12px inherit;z-index:6}
+button:active{background:#8a4b1f;scale:.93}#fire{right:12px;width:84px;height:84px}#knife{right:108px}#jump{right:108px;bottom:calc(96px + env(safe-area-inset-bottom));width:56px;height:56px}
+#joy{position:fixed;left:18px;bottom:calc(16px + env(safe-area-inset-bottom));width:104px;height:104px;border-radius:50%;border:2px solid #d8a94e88;background:#14231b55;z-index:6}
+#stick{position:absolute;left:32px;top:32px;width:40px;height:40px;border-radius:50%;background:#fff8e6cc}
+[hidden]{display:none!important}
+</style>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/"}}</script>
+</head><body>
+<div id="hud" class="panel"><b>🏹 Lost Valley Hunter</b><div id="stats">Loading valley…</div>
+<div class="bar" id="hp"><i style="width:100%"></i></div><div class="bar" id="stam"><i style="width:100%"></i></div></div>
+<canvas id="map" width="184" height="264"></canvas><div id="cmp">N</div><div id="cross">+</div>
+<div id="msg" class="panel">Loading…</div><div id="toast" class="panel" hidden></div>
+<div id="joy"><div id="stick"></div></div>
+<button id="jump">Jump</button><button id="knife">🗡 Knife</button><button id="fire">🏹 Draw</button>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+const $=id=>document.getElementById(id),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+let seed=1234567;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const ungz=async u=>new Response((await fetch(u)).body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+const D=JSON.parse(new TextDecoder().decode(await ungz('assets/map-data.json.gz')));
+const PH=new Uint8Array(await ungz('assets/dem.bin')),H=new Int16Array(PH.length/2);
+for(let i=0,n=H.length;i<n;i++){H[i]=PH[i]|PH[n+i]<<8;if(i%D.nx)H[i]+=H[i-1]}
+const{W,N,s:S,nx,nz,roads,stops,BND,POND}=D,LC=Uint8Array.from(atob(D.L),c=>c.charCodeAt(0));
+const BX0=-3200,BZ0=-3650,BS=10,BW=500,BH=650,BM=new Uint8Array(BW*BH);
+const fill=(ring,v)=>{for(let j=0;j<BH;j++){const z=BZ0+(j+.5)*BS,xs=[];for(let i=0,k=ring.length-1;i<ring.length;k=i++){const[xi,zi]=ring[i],[xk,zk]=ring[k];if((zi>z)!==(zk>z))xs.push(xi+(z-zi)*(xk-xi)/(zk-zi))}xs.sort((a,b)=>a-b);for(let q=0;q+1<xs.length;q+=2){const a=Math.max(0,Math.ceil((xs[q]-BX0)/BS-.5)),b=Math.min(BW-1,Math.floor((xs[q+1]-BX0)/BS-.5));for(let i=a;i<=b;i++)BM[j*BW+i]=v}}};
+fill(BND,1);POND.forEach(r=>fill(r,2));
+const bmAt=(x,z)=>{const i=Math.floor((x-BX0)/BS),j=Math.floor((z-BZ0)/BS);return i>=0&&j>=0&&i<BW&&j<BH?BM[j*BW+i]:0};
+function height(x,z){const fx=(x-W)/S,fz=(z-N)/S,i=Math.floor(fx),j=Math.floor(fz);if(i<0||j<0||i>=nx-1||j>=nz-1)return-5;const u=fx-i,v=fz-j,k=j*nx+i,h=(H[k]*(1-u)+H[k+1]*u)*(1-v)+(H[k+nx]*(1-u)+H[k+nx+1]*u)*v,b=bmAt(x,z);return b==1?Math.max(h,3):b==2?-5:h>2?h:-5}
+const scene=new THREE.Scene();scene.background=new THREE.Color('#c7d3c8');scene.fog=new THREE.Fog('#b7c5c2',500,5200);
+const cam=new THREE.PerspectiveCamera(68,innerWidth/innerHeight,.1,30000);
+const ren=new THREE.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,1.5));ren.setSize(innerWidth,innerHeight);document.body.prepend(ren.domElement);
+addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight)});
+scene.add(new THREE.HemisphereLight(0xe8f0e0,0x4a6038,1.9));
+const sun=new THREE.DirectionalLight(0xffe6b8,1.7);sun.position.set(-600,800,300);scene.add(sun);
+const mat=c=>new THREE.MeshLambertMaterial({flatShading:true,color:c,side:THREE.DoubleSide});
+// terrain
+const tg=new THREE.PlaneGeometry((nx-1)*S,(nz-1)*S,nx-1,nz-1).rotateX(-Math.PI/2).translate(W+(nx-1)*S/2,0,N+(nz-1)*S/2);
+const pos=tg.attributes.position,col=[],C=new THREE.Color(),tone=['#d9c78d','#a8a58a','#2f6634','#8f9a4e','#a9bf5c'];
+const sstep=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t)};
+for(let i=0;i<pos.count;i++){const h=H[i],gx=i%nx,gz=i/nx|0,wx=W+gx*S,wz=N+gz*S,b=bmAt(wx,wz);
+ if(b!=1&&(b==2||(h<14&&Math.hypot(wx-2129,wz-1048)>140))){pos.setY(i,-3);C.set('#2b93a8');col.push(C.r,C.g,C.b);continue}
+ pos.setY(i,b==1?Math.max(h,3):h*Math.min(1,Math.min(gx,nx-1-gx,gz,nz-1-gz)/12));
+ const slope=Math.hypot(((H[i+1]??h)-(H[i-1]??h))/(2*S),((H[i+nx]??h)-(H[i-nx]??h))/(2*S));
+ C.set(tone[LC[i]||4]);if(h<1)C.set('#4d8f3f');
+ C.lerp(new THREE.Color('#5c6650'),sstep(.7,1.25,slope)*.92);
+ if(LC[i]==2)C.lerp(new THREE.Color('#1e4d2a'),.3*(1-sstep(.65,1.1,slope)));
+ if(b!=1)C.multiplyScalar(.94);col.push(C.r,C.g,C.b)}
+tg.setAttribute('color',new THREE.Float32BufferAttribute(col,3));tg.computeVertexNormals();
+scene.add(new THREE.Mesh(tg,new THREE.MeshLambertMaterial({flatShading:true,vertexColors:true})));
+const ocean=new THREE.Mesh(new THREE.PlaneGeometry(30000,30000).rotateX(-Math.PI/2),mat('#2b93a8'));ocean.position.y=-1;scene.add(ocean);
+// forest
+{const spots=[];for(let gz=0;gz<nz;gz++)for(let gx=0;gx<nx;gx++){const i=gz*nx+gx,c=LC[i];if(c!=2&&c!=3)continue;
+ const x=W+gx*S+(rnd()-.5)*16,z=N+gz*S+(rnd()-.5)*16;if(bmAt(x,z)!=1)continue;const h=height(x,z);if(h<3||h>420)continue;
+ if(rnd()>(c==2?.42:.26))continue;spots.push([x,h,z])}
+ const keep=spots.filter((_,i)=>i%Math.ceil(spots.length/7000||1)==0).slice(0,7000);
+ const canopy=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(5.4,0),mat('#ffffff'),keep.length);
+ const trunk=new THREE.InstancedMesh(new THREE.CylinderGeometry(.5,.8,6,5),mat('#5a4632'),keep.length);
+ const M=new THREE.Matrix4(),Q=new THREE.Quaternion(),E=new THREE.Euler(),V=new THREE.Vector3(),SC=new THREE.Vector3(),CC=new THREE.Color();
+ keep.forEach(([x,h,z],i)=>{const sc=.8+rnd()*1.6;E.set(0,rnd()*6.3,0);Q.setFromEuler(E);
+  M.compose(V.set(x,h+6*sc,z),Q,SC.set(sc,sc*.9,sc));canopy.setMatrixAt(i,M);
+  canopy.setColorAt(i,CC.setHSL(.29+rnd()*.06,.5,.2+rnd()*.14));
+  M.compose(V.set(x,h+3*sc,z),Q,SC.set(1,sc,1));trunk.setMatrixAt(i,M)});
+ scene.add(canopy,trunk)}
+// roads ribbons
+function ribbon(pts,w,color){const v=[],ix=[];for(let i=0;i<pts.length;i++){const[x,z]=pts[i],[ax,az]=pts[Math.min(i+1,pts.length-1)],[px,pz]=pts[Math.max(i-1,0)];
+ let dx=ax-px,dz=az-pz;const l=Math.hypot(dx,dz)||1;dx/=l;dz/=l;
+ v.push(x-dz*w/2,Math.max(.5,height(x-dz*w/2,z+dx*w/2))+.5,z+dx*w/2,x+dz*w/2,Math.max(.5,height(x+dz*w/2,z-dx*w/2))+.5,z-dx*w/2);
+ if(i>0){const a=(i-1)*2;ix.push(a,a+1,a+2,a+1,a+3,a+2)}}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(v,3));g.setIndex(ix);g.computeVertexNormals();
+ scene.add(new THREE.Mesh(g,mat(color)))}
+for(const[w,t,p]of roads)if(p.length>1)ribbon(p,w,t==0?'#4a4d52':'#c9b083');
+// labels
+function label(text,x,z,color='#fff8e6'){const c=document.createElement('canvas');c.width=512;c.height=96;const g=c.getContext('2d');
+ g.fillStyle='#14231bcc';g.beginPath();g.roundRect(6,14,500,68,16);g.fill();g.fillStyle=color;g.font='700 38px system-ui';g.textAlign='center';g.fillText(text,256,60);
+ const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),transparent:true,depthTest:false}));
+ sp.scale.set(90,17,1);sp.position.set(x,height(x,z)+34,z);scene.add(sp);return sp}
+stops.forEach(([n,x,z])=>label(n,x,z));
+// portals at stops
+const portals=[];
+stops.forEach(([n,x,z],i)=>{const grp=new THREE.Group();const y=Math.max(4,height(x,z));
+ const ring=new THREE.Mesh(new THREE.TorusGeometry(9,1.1,10,36),new THREE.MeshBasicMaterial({color:i%2?0x7df9ff:0xffb84d}));
+ ring.position.y=11;grp.add(ring);
+ const disc=new THREE.Mesh(new THREE.CircleGeometry(8.4,32),new THREE.MeshBasicMaterial({color:i%2?0x1e90ff:0xff8c42,transparent:true,opacity:.38,side:THREE.DoubleSide}));
+ disc.position.y=11;grp.add(disc);
+ const light=new THREE.PointLight(i%2?0x7df9ff:0xffb84d,900,90);light.position.y=12;grp.add(light);
+ grp.position.set(x,y,z);scene.add(grp);portals.push({grp,ring,disc,x,z,name:n,cool:0})});
+// feathers / keys
+const feathers=[];
+for(let i=0;i<12;i++){const[n,x,z]=stops[i%stops.length];const fx=x+(rnd()-.5)*260,fz=z+(rnd()-.5)*260;
+ if(bmAt(fx,fz)!=1)continue;const m=new THREE.Mesh(new THREE.ConeGeometry(1.6,7,6),new THREE.MeshBasicMaterial({color:0xffe066}));
+ m.position.set(fx,height(fx,fz)+4,fz);m.rotation.z=.6;scene.add(m);feathers.push({m,x:fx,z:fz,got:false})}
+// player
+const P={x:900,z:-500,y:0,yaw:2.6,pitch:-.05,vy:0,hp:100,stam:100,arrows:24,feathers:0,kills:0,draw:0,dead:false};
+P.y=height(P.x,P.z)+2;
+const keys={};addEventListener('keydown',e=>keys[e.code]=true);addEventListener('keyup',e=>keys[e.code]=false);
+let joy={x:0,y:0};
+{const joyEl=$('joy'),stick=$('stick');let id=null;
+ const move=e=>{const r=joyEl.getBoundingClientRect(),dx=e.clientX-(r.left+52),dy=e.clientY-(r.top+52),l=Math.hypot(dx,dy)||1,m=Math.min(l,38);
+  joy.x=dx/l*m/38;joy.y=dy/l*m/38;stick.style.left=32+dx/l*m+'px';stick.style.top=32+dy/l*m+'px'};
+ joyEl.addEventListener('pointerdown',e=>{id=e.pointerId;joyEl.setPointerCapture(id);move(e)});
+ joyEl.addEventListener('pointermove',e=>{if(e.pointerId==id)move(e)});
+ const end=()=>{id=null;joy={x:0,y:0};stick.style.left='32px';stick.style.top='32px'};
+ joyEl.addEventListener('pointerup',end);joyEl.addEventListener('pointercancel',end)}
+let lookId=null,lx=0,ly=0;
+ren.domElement.addEventListener('pointerdown',e=>{lookId=e.pointerId;lx=e.clientX;ly=e.clientY;
+ if(e.pointerType=='mouse'&&innerWidth>800)ren.domElement.requestPointerLock?.()});
+addEventListener('pointermove',e=>{
+ if(document.pointerLockElement){P.yaw-=e.movementX*.0022;P.pitch=clamp(P.pitch-e.movementY*.0022,-1.2,1.2);return}
+ if(e.pointerId!=lookId)return;P.yaw-=(e.clientX-lx)*.005;P.pitch=clamp(P.pitch-(e.clientY-ly)*.005,-1.2,1.2);lx=e.clientX;ly=e.clientY});
+addEventListener('pointerup',e=>{if(e.pointerId==lookId)lookId=null});
+// bow viewmodel
+const bow=new THREE.Group();
+{const arc=new THREE.Mesh(new THREE.TorusGeometry(.42,.018,8,28,Math.PI*1.15),mat('#6b4423'));
+ arc.rotation.z=Math.PI*.93;bow.add(arc);
+ const strGeo=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-.12,.4,0),new THREE.Vector3(-.12,-.4,0)]);
+ bow.add(new THREE.Line(strGeo,new THREE.LineBasicMaterial({color:0xf5ead0})));
+ const shaft=new THREE.Mesh(new THREE.CylinderGeometry(.008,.008,.72,6).rotateX(Math.PI/2),mat('#c9a86a'));
+ shaft.position.set(-.1,0,-.18);shaft.name='shaft';bow.add(shaft);
+ bow.position.set(.34,-.34,-.75);bow.rotation.y=.12;cam.add(bow);scene.add(cam)}
+const arrows=[];
+function shoot(power){if(P.arrows<=0){toast('No arrows — find a feather cache');return}P.arrows--;
+ const dir=new THREE.Vector3(-Math.sin(P.yaw)*Math.cos(P.pitch),Math.sin(P.pitch),-Math.cos(P.yaw)*Math.cos(P.pitch));
+ const m=new THREE.Mesh(new THREE.CylinderGeometry(.06,.06,3.2,5),mat('#c9a86a'));
+ m.position.set(P.x,P.y+1.4,P.z);m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),dir);scene.add(m);
+ arrows.push({m,v:dir.multiplyScalar(55+power*95),life:6})}
+let drawing=false;
+$('fire').addEventListener('pointerdown',e=>{e.preventDefault();drawing=true;P.draw=0;$('fire').textContent='🏹 …'});
+addEventListener('pointerup',()=>{if(drawing){drawing=false;shoot(clamp(P.draw,0,1));P.draw=0;$('fire').textContent='🏹 Draw'}});
+let knifeT=0;
+$('knife').addEventListener('pointerdown',e=>{e.preventDefault();knifeT=.35;
+ for(const d of dinos){if(d.hp<=0)continue;const dist=Math.hypot(d.x-P.x,d.z-P.z);
+  if(dist<d.r+7){hurt(d,34);toast('Knife hit '+d.name)}}});
+$('jump').addEventListener('pointerdown',e=>{e.preventDefault();if(P.grounded)P.vy=13});
+// dinosaurs from library
+const SPECS=[
+ ['realistic-t-rex','T. rex',15,260,'apex',420,-1450],['velociraptor','Velociraptor',3.4,55,'pack',250,-1250],
+ ['velociraptor','Velociraptor',3.4,55,'pack',330,-1180],['velociraptor','Velociraptor',3.4,55,'pack',180,-1320],
+ ['triceratops','Triceratops',6.5,150,'graze',520,-900],['stegosaurus','Stegosaurus',7,140,'graze',700,-700],
+ ['brachiosaurus','Brachiosaurus',17,220,'graze',100,-1050],['spinosaurus','Spinosaurus',11,220,'apex',620,900],
+ ['pterodactyl','Pterodactyl',4.5,45,'fly',900,-300],['triceratops','Triceratops',6.5,150,'graze',380,-760],
+ ['stegosaurus','Stegosaurus',7,140,'graze',560,-560]];
+const dinos=[],loader=new GLTFLoader(),cache={};
+function hurt(d,dmg){d.hp-=dmg;d.flash=.18;if(d.hp<=0&&!d.counted){d.counted=true;P.kills++;P.arrows+=4;
+ toast(d.name+' down · +4 arrows');setTimeout(()=>scene.remove(d.grp),4000)}}
+for(const[slug,name,hgt,hp,kind,x,z]of SPECS){
+ const grp=new THREE.Group();grp.position.set(x,height(x,z),z);scene.add(grp);
+ const d={slug,name,hgt,hp,maxhp:hp,kind,x,z,grp,yaw:rnd()*6.3,phase:rnd()*9,flash:0,r:hgt*.55,home:[x,z],tx:x,tz:z,think:0,model:null};
+ dinos.push(d);
+ const place=gltf=>{const m=gltf.scene.clone(true);const box=new THREE.Box3().setFromObject(m),size=new THREE.Vector3();box.getSize(size);
+  const sc=hgt/Math.max(size.y,.01);m.scale.setScalar(sc);box.setFromObject(m);
+  m.position.y=-box.min.y;m.rotation.y=Math.PI;grp.add(m);d.model=m};
+ if(cache[slug])cache[slug].then(place);
+ else cache[slug]=loader.loadAsync('https://sabertoothlyon.github.io/rigged-models/models/'+slug+'.glb').then(g=>{place(g);return g}).catch(()=>null);
+}
+// minimap
+const mapC=$('map').getContext('2d');
+function drawMap(){mapC.fillStyle='#2f86a6';mapC.fillRect(0,0,184,264);
+ const px=x=>(x+3200)/5000*184,pz=z=>(z+3650)/6500*264;
+ mapC.fillStyle='#3f7a3a';mapC.beginPath();BND.forEach(([x,z],i)=>i?mapC.lineTo(px(x),pz(z)):mapC.moveTo(px(x),pz(z)));mapC.closePath();mapC.fill();
+ mapC.fillStyle='#17455e';POND.forEach(r=>{mapC.beginPath();r.forEach(([x,z],i)=>i?mapC.lineTo(px(x),pz(z)):mapC.moveTo(px(x),pz(z)));mapC.closePath();mapC.fill()});
+ mapC.fillStyle='#7df9ff';portals.forEach(p=>mapC.fillRect(px(p.x)-2,pz(p.z)-2,4,4));
+ mapC.fillStyle='#ff5252';dinos.forEach(d=>{if(d.hp>0)mapC.fillRect(px(d.x)-2,pz(d.z)-2,4,4)});
+ mapC.save();mapC.translate(px(P.x),pz(P.z));mapC.rotate(-P.yaw);mapC.fillStyle='#fff';
+ mapC.beginPath();mapC.moveTo(0,-7);mapC.lineTo(5,6);mapC.lineTo(-5,6);mapC.closePath();mapC.fill();mapC.restore()}
+let toastT=0;function toast(t){$('toast').textContent=t;$('toast').hidden=false;toastT=2.6}
+let started=new URLSearchParams(location.search).has('auto');
+function showMsg(){$('msg').innerHTML=`<h1>🏹 Lost Valley Hunter</h1>
+ The portals have torn open over Kualoa. Hunt with bow and knife, collect <b>8 feathers</b>, and step through the portals to cross the valley. Beware the rex.<br>
+ <small>WASD / joystick move · drag look · hold Draw, release to loose · Shift sprint · Space jump</small><br>
+ <button id="start">Enter the valley</button>`;
+ $('start').onclick=()=>{started=true;$('msg').hidden=true;toast('Collect feathers · portals teleport')}}
+if(started)$('msg').hidden=true;else showMsg();
+const clock=new THREE.Clock();let mapT=0,win=false;
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05),t=clock.elapsedTime;
+ if(started&&!P.dead){
+  // movement
+  let mx=joy.x,mz=joy.y;
+  if(keys.KeyW||keys.ArrowUp)mz-=1;if(keys.KeyS||keys.ArrowDown)mz+=1;
+  if(keys.KeyA||keys.ArrowLeft)mx-=1;if(keys.KeyD||keys.ArrowRight)mx+=1;
+  const sprint=(keys.ShiftLeft||keys.ShiftRight||Math.hypot(joy.x,joy.y)>.92)&&P.stam>2;
+  const sp=sprint?30:17;if(sprint&&(mx||mz))P.stam=Math.max(0,P.stam-dt*22);else P.stam=Math.min(100,P.stam+dt*14);
+  const sin=Math.sin(P.yaw),cos=Math.cos(P.yaw);
+  let vx=(-sin*-mz+cos*mx),vz=(-cos*-mz-sin*mx);const vl=Math.hypot(vx,vz)||1;
+  if(mx||mz){const nx2=P.x+vx/vl*sp*dt,nz2=P.z+vz/vl*sp*dt;
+   if(bmAt(nx2,nz2)==1&&height(nx2,nz2)-height(P.x,P.z)<26){P.x=nx2;P.z=nz2}}
+  const ground=height(P.x,P.z)+2;
+  P.vy-=34*dt;P.y+=P.vy*dt;P.grounded=false;
+  if(P.y<=ground){P.y=ground;P.vy=0;P.grounded=true}
+  if(keys.Space&&P.grounded)P.vy=13;
+  if(drawing)P.draw=Math.min(1,P.draw+dt*.9);
+  bow.position.z=-.75+P.draw*.18;bow.rotation.z=knifeT>0?Math.sin(knifeT*18)*.7:0;
+  if(knifeT>0)knifeT-=dt;
+  cam.position.set(P.x,P.y+1.7+Math.sin(t*7)*((mx||mz)?.06:0),P.z);
+  cam.rotation.order='YXZ';cam.rotation.y=P.yaw;cam.rotation.x=P.pitch;
+  // portals
+  for(const p of portals){p.ring.rotation.y+=dt*1.4;p.disc.rotation.y-=dt;p.cool-=dt;
+   if(p.cool<=0&&Math.hypot(p.x-P.x,p.z-P.z)<10){
+    const dest=portals[(portals.indexOf(p)+5)%portals.length];
+    P.x=dest.x+16;P.z=dest.z;P.y=height(P.x,P.z)+2;dest.cool=3;p.cool=3;
+    toast('Portal → '+dest.name)}}
+  for(const f of feathers){if(f.got)continue;f.m.rotation.y+=dt*2;f.m.position.y=height(f.x,f.z)+4+Math.sin(t*2+f.x)*.8;
+   if(Math.hypot(f.x-P.x,f.z-P.z)<9){f.got=true;scene.remove(f.m);P.feathers++;P.arrows+=6;toast('🪶 Feather '+P.feathers+'/8 · +6 arrows');
+    if(P.feathers>=8&&!win){win=true;toast('🏆 All feathers — final portal open, hunter!')}}}
+  // arrows
+  for(let i=arrows.length-1;i>=0;i--){const a=arrows[i];a.life-=dt;a.v.y-=22*dt;a.m.position.addScaledVector(a.v,dt);
+   a.m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),a.v.clone().normalize());
+   let hit=false;
+   for(const d of dinos){if(d.hp<=0)continue;const dy=d.grp.position.y+d.hgt*.5;
+    if(Math.hypot(a.m.position.x-d.x,a.m.position.z-d.z)<d.r+2&&Math.abs(a.m.position.y-dy)<d.hgt*.65){
+     hurt(d,26+Math.hypot(a.v.x,a.v.z)*.25);toast('Arrow hit '+d.name);hit=true;break}}
+   if(hit||a.life<=0||a.m.position.y<height(a.m.position.x,a.m.position.z)){scene.remove(a.m);arrows.splice(i,1)}}
+  // dinosaurs AI + procedural animation
+  for(const d of dinos){if(d.hp<=0){d.grp.rotation.z=Math.min(1.4,d.grp.rotation.z+dt);continue}
+   const dist=Math.hypot(P.x-d.x,P.z-d.z);d.think-=dt;
+   let speed=0;
+   if(d.kind=='fly'){d.yaw+=dt*.25;speed=16;d.x+=Math.sin(d.yaw)*speed*dt;d.z+=Math.cos(d.yaw)*speed*dt;
+    d.grp.position.set(d.x,height(d.x,d.z)+55+Math.sin(t+d.phase)*6,d.z);d.grp.rotation.y=d.yaw;
+    if(d.model)d.model.rotation.z=Math.sin(t*6+d.phase)*.18;continue}
+   if((d.kind=='pack'||d.kind=='apex')&&dist<190){d.tx=P.x;d.tz=P.z;speed=d.kind=='apex'?13:17}
+   else if(d.kind=='graze'&&dist<55){d.tx=d.x+(d.x-P.x);d.tz=d.z+(d.z-P.z);speed=11}
+   else if(d.think<=0){d.think=3+rnd()*4;d.tx=d.home[0]+(rnd()-.5)*260;d.tz=d.home[1]+(rnd()-.5)*260}
+   const dx=d.tx-d.x,dz=d.tz-d.z,dl=Math.hypot(dx,dz);
+   if(dl>8){if(!speed)speed=d.kind=='graze'?4:6;
+    const targetYaw=Math.atan2(dx,dz);let dy=targetYaw-d.yaw;while(dy>Math.PI)dy-=6.283;while(dy<-Math.PI)dy+=6.283;
+    d.yaw+=clamp(dy,-dt*1.6,dt*1.6);
+    const nx2=d.x+Math.sin(d.yaw)*speed*dt,nz2=d.z+Math.cos(d.yaw)*speed*dt;
+    if(bmAt(nx2,nz2)==1){d.x=nx2;d.z=nz2}}
+   d.phase+=dt*(2+speed*.55);
+   d.grp.position.set(d.x,height(d.x,d.z)+Math.abs(Math.sin(d.phase))*(speed>8?.5:.18),d.z);
+   d.grp.rotation.y=d.yaw;d.grp.rotation.z=Math.sin(d.phase)*.035;
+   if(d.model){d.model.rotation.x=Math.sin(d.phase*.5)*.02;
+    d.model.traverse(o=>{if(o.isMesh&&o.material.emissive)o.material.emissive.setHex(d.flash>0?0x661111:0x000000)})}
+   if(d.flash>0)d.flash-=dt;
+   if(dist<d.r+6&&(d.kind=='pack'||d.kind=='apex')){P.hp-=dt*(d.kind=='apex'?26:14);
+    if(P.hp<=0){P.hp=0;P.dead=true;$('msg').hidden=false;
+     $('msg').innerHTML='<h1>💀 The valley claims you</h1>Feathers '+P.feathers+' · Kills '+P.kills+'<br><button onclick="location.reload()">Hunt again</button>'}}
+  }
+  $('stats').textContent=`🪶 ${P.feathers}/8 · 🏹 ${P.arrows} · 🦖 ${P.kills} down`;
+  $('hp').firstElementChild.style.width=P.hp+'%';$('stam').firstElementChild.style.width=P.stam+'%';
+  const dirs=['N','NE','E','SE','S','SW','W','NW'];
+  $('cmp').textContent=dirs[Math.round(((-P.yaw)%6.283+6.283)%6.283/(Math.PI/4))%8];
+  mapT-=dt;if(mapT<=0){mapT=.25;drawMap()}
+  if(toastT>0){toastT-=dt;if(toastT<=0)$('toast').hidden=true}
+ }else{cam.position.set(P.x,P.y+26,P.z+70);cam.lookAt(P.x-200,P.y+30,P.z-500)}
+ ren.render(scene,cam)}
+tick();
+window.__lv={P,dinos,portals,feathers};
+</script></body></html>
